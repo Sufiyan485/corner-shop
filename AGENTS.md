@@ -1,2 +1,2 @@
 # Testing
-Test cash and card payments.
+Test checkout before releasing.
