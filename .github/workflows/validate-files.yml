@@ -1,0 +1,84 @@
+name: Mandatory File Validation
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-files:
+    name: Check Mandatory Files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate documentation
+        shell: python3 -I {0}
+        env:
+          POLICY: changed
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          import os
+          import subprocess
+          import sys
+
+          required = (
+              "AGENTS.md",
+              "architecture.md",
+              "README.md",
+              "CHANGELOG.md",
+          )
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          def file_id(revision, path):
+              entry = git("ls-tree", "-z", revision, "--", path)
+              if not entry:
+                  return None
+              metadata, name = entry[:-1].split(b"\t", 1)
+              mode, kind, oid = metadata.split()
+              if name != path.encode() or mode not in (b"100644", b"100755"):
+                  return None
+              return oid if kind == b"blob" else None
+
+          policy = os.environ["POLICY"]
+          event = os.environ["GITHUB_EVENT_NAME"]
+          if policy not in ("changed", "present"):
+              sys.exit("POLICY must be changed or present")
+          if event not in ("pull_request", "merge_group"):
+              sys.exit("Unexpected event")
+
+          # Each PR is checked separately before it enters the queue.
+          compare = policy == "changed" and event == "pull_request"
+          if compare:
+              head = os.environ["HEAD_SHA"]
+              base = os.environ["BASE_SHA"]
+              ancestor = git("merge-base", base, head).strip().decode()
+
+          print(f"Event: {event}. Check: {'changes' if compare else 'presence'}")
+          errors = []
+          for path in required:
+              if not file_id("HEAD", path):
+                  errors.append(f"{path}: missing or not a regular file")
+              elif compare:
+                  current = file_id(head, path)
+                  if not current or current == file_id(ancestor, path):
+                      errors.append(f"{path}: add or change its contents in this PR")
+
+          for message in errors:
+              print(f"::error::{message}")
+          if errors:
+              sys.exit(f"{len(errors)} required file(s) failed validation.")
+          print("All mandatory files passed validation.")
