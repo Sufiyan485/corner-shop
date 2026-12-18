@@ -1,3 +1,2 @@
 # Design
-
-Checkout now lists cash and card as payment options in checkout.js.
+The shop reads payment methods from checkout.js.
